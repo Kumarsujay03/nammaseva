@@ -1,9 +1,32 @@
 # Namma Seva
 
-A bilingual local directory prototype that helps residents discover and contact independent skilled workers in Tumakuru, Karnataka.
+A bilingual (English and Kannada) directory that helps people in Tumakuru, Karnataka find, book and message independent local workers.
 
-## Start the project
+React + Vite frontend, Vercel Functions, Supabase for database, sign-in and photo storage.
 
-Open a terminal in [`nammaseva/`](./nammaseva/), then follow its [setup and limitations](./nammaseva/README.md). The React app and its JSON development API run in separate terminals.
+## Run it
 
-The project does not currently have a deployed public website URL. Use the local development URL described in the setup guide.
+```sh
+npm ci
+cp .env.example .env.local   # optional: without Supabase keys the site shows sample workers
+npm run dev                  # http://localhost:3000
+npm test
+npm run build
+```
+
+## Where things are
+
+| Path | What it holds |
+| --- | --- |
+| `src/pages/` | One file per page; `account/` has the customer and worker dashboards |
+| `src/components/` | Pieces shared by several pages (navigation, footer, worker card, location search) |
+| `src/api/` | All Supabase calls |
+| `src/i18n/` | English and Kannada text, and the list of service categories |
+| `src/data/` | Sample workers shown when no real worker is listed |
+| `src/styles/` | Stylesheets |
+| `src/routes.jsx` | Page addresses |
+| `api/` | Vercel Functions: worker registration and location search |
+| `supabase/migrations/` | Database changes, applied in filename order |
+| `docs/SETUP.md` | Supabase, Turnstile and Vercel setup, access rules |
+
+In Vercel, **Root Directory** must be empty (the repository root).
