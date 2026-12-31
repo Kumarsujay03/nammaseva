@@ -4,6 +4,17 @@ A bilingual (English and Kannada) directory that helps people in Tumakuru, Karna
 
 React + Vite frontend, Vercel Functions, Supabase for database, sign-in and photo storage.
 
+## What it does
+
+- **Find workers** by service, area, visit fee, experience and availability, as a list or on a map.
+- **Book a worker** and follow the booking from request to completion, then leave a review.
+- **Post a job** so matching workers are alerted, reply, and talk in a private chat.
+- **Worker accounts** to register, edit the public profile, set availability and manage bookings.
+- **Owner page** at `/admin` to suspend, publish or verify profiles.
+- Works on phones, tablets and laptops, in English and Kannada.
+
+The site takes no payments. Workers are independent and set their own prices.
+
 ## Run it
 
 ```sh
