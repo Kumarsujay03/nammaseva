@@ -1,160 +1,220 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
-import Navbar from "../../components/Navbar";
+import React, { useCallback, useEffect, useState } from "react";
+import { Link } from "react-router-dom";
+import { FiLogOut } from "react-icons/fi";
 import { getSupabase } from "../../api/supabase";
 import { getBookingReviews, getCustomerBookings, getCustomerProfile, saveCustomerProfile, submitBookingReview } from "../../api/bookings";
+import AccountGate from "../../components/AccountGate";
+import { Notice } from "../../components/Ui";
+import { professionLabel } from "../../data/categories";
+import { useLanguage } from "../../i18n/LanguageContext";
+import { describeError } from "../../lib/errors";
+import { formatDate } from "../../lib/format";
+import { isValidIndianMobile } from "../../api/workers";
 import CustomerWorkRequests from "./CustomerWorkRequests";
-import "../../styles/account.css";
 
-const statusLabel = {
-  pending: "Waiting for worker",
-  accepted: "Accepted",
-  in_progress: "Work in progress",
-  completed: "Completed",
-  cancelled: "Cancelled",
-};
+const RATINGS = ["5", "4", "3", "2", "1"];
 
-export default function CustomerAccount() {
-  const supabaseConfigured = Boolean(import.meta.env.VITE_SUPABASE_URL && import.meta.env.VITE_SUPABASE_ANON_KEY);
-  const supabase = useMemo(() => (supabaseConfigured ? getSupabase() : null), [supabaseConfigured]);
-  const navigate = useNavigate();
-  const location = useLocation();
-  const [searchParams] = useSearchParams();
-  const redirectTo = searchParams.get("redirect");
-  const [user, setUser] = useState(null);
+function Dashboard({ user }) {
+  const { language, t } = useLanguage();
   const [profile, setProfile] = useState({ full_name: "", phone: "" });
   const [bookings, setBookings] = useState([]);
   const [reviewed, setReviewed] = useState(new Set());
   const [reviewDrafts, setReviewDrafts] = useState({});
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [mode, setMode] = useState("signin");
-  const [busy, setBusy] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+  const [busy, setBusy] = useState("");
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  const [phoneError, setPhoneError] = useState("");
 
-  const loadAccount = useCallback(async () => {
-    if (!supabase) return;
-    const { data: { session }, error: authError } = await supabase.auth.getSession();
-    if (authError) throw authError;
-    const signedInUser = session?.user || null;
-    setUser(signedInUser || null);
-    if (!signedInUser) { setBookings([]); return; }
-    const [customerProfile, rows] = await Promise.all([getCustomerProfile(signedInUser.id), getCustomerBookings()]);
-    setProfile({ full_name: customerProfile?.full_name || "", phone: customerProfile?.phone || "" });
-    setBookings(rows);
-    const reviewRows = await getBookingReviews(rows.map((booking) => booking.id), signedInUser.id);
-    setReviewed(new Set(reviewRows.map((review) => review.booking_id)));
-  }, [supabase]);
-
-  useEffect(() => {
-    if (!supabase) return;
-    loadAccount().catch((loadError) => setError(loadError.message || "Could not load your account."));
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
-      setUser(session?.user || null);
-      if (!session) { setBookings([]); setReviewed(new Set()); }
-    });
-    return () => subscription.unsubscribe();
-  }, [loadAccount, supabase]);
-
-  useEffect(() => {
-    if (location.hash !== "#work-requests" || !user) return;
-    const timer = window.setTimeout(() => document.getElementById("work-requests")?.scrollIntoView({ behavior: "smooth" }), 250);
-    return () => window.clearTimeout(timer);
-  }, [location.hash, user]);
-
-  async function authenticate(event) {
-    event.preventDefault(); setBusy(true); setError(""); setMessage("");
+  const load = useCallback(async () => {
     try {
-      if (mode === "signup") {
-        const { data, error: authError } = await supabase.auth.signUp({ email: email.trim(), password });
-        if (authError) throw authError;
-        if (!data.session) {
-          setMessage("Your account was created. Sign in to continue.");
-        } else {
-          await loadAccount();
-          if (redirectTo) navigate(redirectTo);
-        }
-      } else {
-        const { error: authError } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
-        if (authError) throw authError;
-        await loadAccount();
-        if (redirectTo) navigate(redirectTo);
-      }
-    } catch (authError) { setError(authError.message || "Sign-in failed."); }
-    finally { setBusy(false); }
-  }
+      const [customerProfile, rows] = await Promise.all([getCustomerProfile(user.id), getCustomerBookings(user.id)]);
+      const reviewRows = await getBookingReviews(rows.map((booking) => booking.id), user.id);
+      setProfile({ full_name: customerProfile?.full_name || "", phone: customerProfile?.phone || "" });
+      setBookings(rows);
+      setReviewed(new Set(reviewRows.map((review) => review.booking_id)));
+      setError("");
+    } catch (loadError) {
+      setError(describeError(loadError, t, language, "accountLoadError"));
+    } finally {
+      setLoaded(true);
+    }
+    // The text of an error is not worth reloading for.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user.id]);
+
+  useEffect(() => { load(); }, [load]);
 
   async function saveProfile(event) {
-    event.preventDefault(); setBusy(true); setError(""); setMessage("");
+    event.preventDefault();
+    if (busy) return;
+    setError("");
+    setMessage("");
+    setPhoneError("");
+    if (!isValidIndianMobile(profile.phone)) {
+      setPhoneError(t("invalidPhone"));
+      document.getElementById("customer-phone")?.focus();
+      return;
+    }
+    setBusy("profile");
     try {
       const saved = await saveCustomerProfile(user.id, profile);
-      setProfile(saved);
-      setMessage("Your customer profile has been saved.");
-    } catch (saveError) { setError(saveError.message || "Could not save your profile."); }
-    finally { setBusy(false); }
+      setProfile({ full_name: saved.full_name, phone: saved.phone });
+      setMessage(t("customerProfileSaved"));
+    } catch (saveError) {
+      setError(describeError(saveError, t, language, "profileSaveError"));
+    } finally {
+      setBusy("");
+    }
   }
 
   async function leaveReview(event, booking) {
-    event.preventDefault(); setBusy(true); setError(""); setMessage("");
+    event.preventDefault();
+    if (busy) return;
+    setBusy(booking.id);
+    setError("");
+    setMessage("");
     const draft = reviewDrafts[booking.id] || { rating: "5", text: "" };
     try {
       await submitBookingReview(booking.id, draft.rating, draft.text);
-      setMessage("Thanks! Your feedback is now visible on the worker profile.");
-      await loadAccount();
-    } catch (reviewError) { setError(reviewError.message || "Could not save your feedback."); }
-    finally { setBusy(false); }
+      setMessage(t("feedbackThanks"));
+      await load();
+    } catch (reviewError) {
+      setError(describeError(reviewError, t, language, "feedbackError"));
+    } finally {
+      setBusy("");
+    }
+  }
+
+  function setDraft(bookingId, patch) {
+    setReviewDrafts((current) => ({ ...current, [bookingId]: { rating: "5", text: "", ...current[bookingId], ...patch } }));
   }
 
   async function signOut() {
-    await supabase.auth.signOut();
-    setUser(null); setBookings([]); setMessage("You are signed out.");
+    try {
+      await getSupabase().auth.signOut();
+    } catch (signOutError) {
+      setError(describeError(signOutError, t, language, "signOutError"));
+    }
   }
 
-  return <><Navbar /><main className="page-shell worker-account-shell customer-account-shell">
-    <section className="page-heading"><p className="eyebrow">CUSTOMER ACCOUNT</p><h1>My account & bookings</h1><p>Keep your customer details, see every worker you booked, and follow each job to completion.</p></section>
-    {error && <p className="account-message account-error" role="alert">{error}</p>}
-    {message && <p className="account-message account-success" role="status">{message}</p>}
-    {!supabase ? <section className="account-card account-auth"><h2>Accounts need setup</h2><p>Supabase is not configured on this deployment.</p></section> : !user ? <section className="account-card account-auth">
-      <h2>{mode === "signin" ? "Sign in to your customer account" : "Create your customer account"}</h2>
-      <p>Use one account to book local workers, track job progress, and leave feedback after completion.</p>
-      <form onSubmit={authenticate}>
-        <label>Email<input type="email" autoComplete="email" required value={email} onChange={(event) => setEmail(event.target.value)} /></label>
-        <label>Password<input type="password" autoComplete={mode === "signin" ? "current-password" : "new-password"} minLength="8" required value={password} onChange={(event) => setPassword(event.target.value)} /></label>
-        <button className="button button-primary" disabled={busy}>{busy ? "Please wait…" : mode === "signin" ? "Sign in" : "Create account"}</button>
-      </form>
-      <button className="account-mode-toggle" onClick={() => { setMode(mode === "signin" ? "signup" : "signin"); setError(""); setMessage(""); }}>
-        {mode === "signin" ? "New customer? Create an account" : "Already have an account? Sign in"}
-      </button>
-    </section> : <>
-      <section className="account-card customer-profile-card">
-        <div className="account-topline"><span>Signed in as {user.email}</span><button className="account-mode-toggle" onClick={signOut}>Sign out</button></div>
-        <h2>Your customer profile</h2>
-        <form className="customer-profile-form" onSubmit={saveProfile}>
-          <label>Full name<input required maxLength="100" value={profile.full_name} onChange={(event) => setProfile({ ...profile, full_name: event.target.value })} /></label>
-          <label>Mobile number<input required inputMode="numeric" maxLength="10" value={profile.phone} onChange={(event) => setProfile({ ...profile, phone: event.target.value.replace(/\D/g, "").slice(0, 10) })} /></label>
-          <button className="button button-primary" disabled={busy}>{busy ? "Saving…" : "Save customer profile"}</button>
+  return (
+    <div className="page-shell dashboard-shell">
+      <section className="page-heading">
+        <p className="eyebrow">{t("customerAccount")}</p>
+        <h1>{t("customerTitle")}</h1>
+        <p>{t("customerCopy")}</p>
+      </section>
+      <div className="dash-topline">
+        <span className="user-text">{t("signedInAs", { email: user.email })}</span>
+        <button type="button" className="button button-quiet" onClick={signOut}>
+          <FiLogOut />
+          <span>{t("signOut")}</span>
+        </button>
+      </div>
+      <nav className="anchor-chips" aria-label={t("onThisPage")}>
+        <Link className="chip" to="#bookings">{t("myBookings")}</Link>
+        <Link className="chip" to="#work-requests">{t("navPostJob")}</Link>
+        <Link className="chip" to="#details">{t("customerDetails")}</Link>
+      </nav>
+      {message && <Notice kind="success">{message}</Notice>}
+      {error && <Notice kind="error">{error}</Notice>}
+
+      <section id="bookings" className="dash-section" aria-labelledby="bookings-title">
+        <div className="section-title-row">
+          <div>
+            <p className="eyebrow">{t("serviceHistory")}</p>
+            <h2 id="bookings-title">{t("myBookings")}</h2>
+          </div>
+          <Link className="button button-secondary" to="/workers">{t("findAWorker")}</Link>
+        </div>
+        {!loaded ? (
+          <div className="skeleton skeleton-block" role="status" aria-label={t("loading")} />
+        ) : !bookings.length ? (
+          <div className="card empty-card">
+            <h3>{t("noBookingsYet")}</h3>
+            <p>{t("noBookingsCopy")}</p>
+            <Link className="button button-primary" to="/workers">{t("browseWorkers")}</Link>
+          </div>
+        ) : (
+          <div className="stack">
+            {bookings.map((booking) => {
+              const draft = reviewDrafts[booking.id] || { rating: "5", text: "" };
+              return (
+                <article className="card booking-card" key={booking.id}>
+                  <div className="card-top">
+                    <div>
+                      <p className="eyebrow">{professionLabel(booking.service, language)}</p>
+                      <h3>{booking.worker_name}</h3>
+                      <p>{professionLabel(booking.worker_profession, language)}</p>
+                    </div>
+                    <span className={`status-pill status-${booking.status}`}>{t(`status_${booking.status}`)}</span>
+                  </div>
+                  <p className="meta-line">
+                    {t("bookedOn", { date: formatDate(booking.created_at, language) })}
+                    {booking.preferred_date ? ` · ${t("requestedDate", { date: formatDate(booking.preferred_date, language) })}` : ""}
+                  </p>
+                  {booking.customer_note && <p className="user-text">{booking.customer_note}</p>}
+                  {booking.status === "completed" && !reviewed.has(booking.id) && (
+                    <form className="form-stack review-form" onSubmit={(event) => leaveReview(event, booking)}>
+                      <h4>{t("leaveFeedbackTitle")}</h4>
+                      <label className="field">
+                        <span className="field-label">{t("rating")}</span>
+                        <select value={draft.rating} onChange={(event) => setDraft(booking.id, { rating: event.target.value })}>
+                          {RATINGS.map((value) => <option key={value} value={value}>{t(`rating${value}`)}</option>)}
+                        </select>
+                      </label>
+                      <label className="field">
+                        <span className="field-label">{t("yourFeedback")}</span>
+                        <textarea rows="3" maxLength="1000" placeholder={t("feedbackPlaceholder")} value={draft.text} onChange={(event) => setDraft(booking.id, { text: event.target.value })} />
+                      </label>
+                      <button className={`button button-primary${busy === booking.id ? " is-busy" : ""}`} disabled={Boolean(busy)}>
+                        {busy === booking.id ? t("saving") : t("submitFeedback")}
+                      </button>
+                    </form>
+                  )}
+                  {reviewed.has(booking.id) && <p className="review-submitted" role="status">{t("feedbackSubmitted")}</p>}
+                  {booking.worker_id && <Link className="text-link" to={`/workers/${booking.worker_id}`}>{t("viewWorkerProfile")}</Link>}
+                </article>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      <CustomerWorkRequests user={user} profile={profile} />
+
+      <section id="details" className="dash-section" aria-labelledby="details-title">
+        <h2 id="details-title">{t("customerDetails")}</h2>
+        <form className="card form-stack" onSubmit={saveProfile} noValidate>
+          <label className="field">
+            <span className="field-label">{t("fullName")}</span>
+            <input required maxLength="100" autoComplete="name" value={profile.full_name} onChange={(event) => setProfile({ ...profile, full_name: event.target.value })} />
+          </label>
+          <div className="field">
+            <label className="field-label" htmlFor="customer-phone">{t("mobile")}</label>
+            <input
+              id="customer-phone"
+              required
+              type="tel"
+              inputMode="tel"
+              autoComplete="tel"
+              aria-invalid={phoneError ? "true" : undefined}
+              aria-describedby={phoneError ? "customer-phone-error" : undefined}
+              value={profile.phone}
+              onChange={(event) => setProfile({ ...profile, phone: event.target.value })}
+            />
+            {phoneError && <span className="field-error" id="customer-phone-error">{phoneError}</span>}
+          </div>
+          <button className={`button button-primary${busy === "profile" ? " is-busy" : ""}`} disabled={Boolean(busy)}>
+            {busy === "profile" ? t("saving") : t("saveCustomerProfile")}
+          </button>
         </form>
       </section>
-      <CustomerWorkRequests user={user} profile={profile} />
-      <section className="customer-bookings-section">
-        <div className="customer-section-heading"><div><p className="eyebrow">YOUR SERVICE HISTORY</p><h2>My bookings</h2></div><Link className="button button-secondary" to="/workers">Find a worker</Link></div>
-        {!bookings.length ? <div className="account-card account-empty"><h2>No bookings yet</h2><p>Your worker bookings and their progress will appear here.</p><Link className="button button-primary" to="/workers">Browse workers →</Link></div> : <div className="booking-list">
-          {bookings.map((booking) => <article className="booking-card" key={booking.id}>
-            <div className="booking-card-top"><div><p className="eyebrow">{booking.service}</p><h3>{booking.worker_name}</h3><p>{booking.worker_profession}</p></div><span className={`booking-status status-${booking.status}`}>{statusLabel[booking.status] || booking.status}</span></div>
-            <p className="booking-meta">Booked {new Date(booking.created_at).toLocaleDateString()} {booking.preferred_date ? `· Requested date ${booking.preferred_date}` : ""}</p>
-            {booking.customer_note && <p className="booking-note">{booking.customer_note}</p>}
-            {booking.status === "completed" && !reviewed.has(booking.id) && <form className="booking-review-form" onSubmit={(event) => leaveReview(event, booking)}>
-              <h4>Work complete? Leave feedback</h4>
-              <label>Rating<select value={reviewDrafts[booking.id]?.rating || "5"} onChange={(event) => setReviewDrafts({ ...reviewDrafts, [booking.id]: { ...reviewDrafts[booking.id], rating: event.target.value } })}><option value="5">★★★★★ Excellent</option><option value="4">★★★★☆ Good</option><option value="3">★★★☆☆ Okay</option><option value="2">★★☆☆☆ Poor</option><option value="1">★☆☆☆☆ Very poor</option></select></label>
-              <label>Your feedback<textarea rows="3" maxLength="1000" placeholder="How was your experience?" value={reviewDrafts[booking.id]?.text || ""} onChange={(event) => setReviewDrafts({ ...reviewDrafts, [booking.id]: { ...reviewDrafts[booking.id], text: event.target.value } })} /></label>
-              <button className="button button-primary" disabled={busy}>{busy ? "Saving…" : "Submit feedback"}</button>
-            </form>}
-            {reviewed.has(booking.id) && <p className="review-submitted" role="status">Feedback submitted and shown on the worker profile.</p>}
-            {booking.worker_id && <Link className="booking-profile-link" to={`/workers/${booking.worker_id}`}>View worker profile →</Link>}
-          </article>)}
-        </div>}
-      </section>
-    </>}
-  </main></>;
+    </div>
+  );
+}
+
+export default function CustomerAccount() {
+  return <AccountGate kind="customer">{(user) => <Dashboard user={user} />}</AccountGate>;
 }

@@ -3,13 +3,19 @@
   "name": "Namma Seva - Local Workers in Tumakuru",
   "icons": [
     {
-      "src": "favicon.svg",
+      "src": "/favicon.svg",
       "sizes": "any",
       "type": "image/svg+xml"
+    },
+    {
+      "src": "/logo192.png",
+      "sizes": "400x400",
+      "type": "image/png"
     }
   ],
-  "start_url": ".",
+  "start_url": "/",
+  "scope": "/",
   "display": "standalone",
-  "theme_color": "#246B45",
-  "background_color": "#F8FAF7"
+  "theme_color": "#00606B",
+  "background_color": "#F4F8F5"
 }

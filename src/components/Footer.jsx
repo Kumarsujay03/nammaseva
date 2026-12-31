@@ -1,25 +1,31 @@
 import React from "react";
 import { Link } from "react-router-dom";
+import { MdHomeRepairService } from "react-icons/md";
 import { useLanguage } from "../i18n/LanguageContext";
-import "../styles/site.css";
 
 export default function Footer() {
-  const { language, t } = useLanguage();
+  const { t } = useLanguage();
+  const year = new Date().getFullYear();
   return (
     <footer className="site-footer">
       <div className="footer-inner">
-        <Link className="footer-brand" to="/">Namma Seva <span>ನಮ್ಮ ಸೇವೆ</span></Link>
-        <p>{language === "kn" ? t("kannadaTagline") : t("tagline")}</p>
-        <nav aria-label="Footer navigation">
-          <Link to="/about">{t("footerAbout")}</Link>
-          <Link to="/workers">{t("footerDirectory")}</Link>
-          <Link to="/register">{t("footerRegister")}</Link>
+        <div className="footer-brand-block">
+          <Link className="footer-brand" to="/">
+            <span className="brand-mark" aria-hidden="true"><MdHomeRepairService /></span>
+            <span>Namma Seva <span lang="kn">ನಮ್ಮ ಸೇವೆ</span></span>
+          </Link>
+          <p>{t("footerTagline")}</p>
+          <p className="footer-place">{t("locationLine")}</p>
+        </div>
+        <nav className="footer-nav" aria-label={t("footerNavigation")}>
+          <Link to="/workers">{t("navFindWorkers")}</Link>
+          <Link to="/register">{t("navRegister")}</Link>
+          <Link to="/about">{t("navAbout")}</Link>
           <Link to="/contact">{t("footerContact")}</Link>
-          <Link to="/privacy">{t("privacyPolicy")}</Link>
-          <Link to="/terms">{t("terms")}</Link>
+          <Link to="/privacy">{t("footerPrivacy")}</Link>
+          <Link to="/terms">{t("footerTerms")}</Link>
         </nav>
-        <small>{t("locationLine")}</small>
-        <small>© {new Date().getFullYear()} Namma Seva</small>
+        <p className="footer-copy">{t("footerCopyright", { year })}</p>
       </div>
     </footer>
   );

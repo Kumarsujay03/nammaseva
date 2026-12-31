@@ -21,9 +21,10 @@ npm run build
 | `src/pages/` | One file per page; `account/` has the customer and worker dashboards |
 | `src/components/` | Pieces shared by several pages (navigation, footer, worker card, location search) |
 | `src/api/` | All Supabase calls |
-| `src/i18n/` | English and Kannada text, and the list of service categories |
-| `src/data/` | Sample workers shown when no real worker is listed |
-| `src/styles/` | Stylesheets |
+| `src/i18n/` | English and Kannada text (`en*.js`, `kn*.js`: same keys in both) |
+| `src/data/` | Service categories, and sample workers shown when no real worker is listed |
+| `src/lib/` | Small helpers (errors, dates, redirects) |
+| `src/styles/` | Stylesheets; colours and spacing are in `tokens.css` |
 | `src/routes.jsx` | Page addresses |
 | `api/` | Vercel Functions: worker registration and location search |
 | `supabase/migrations/` | Database changes, applied in filename order |

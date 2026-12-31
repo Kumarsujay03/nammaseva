@@ -1,0 +1,40 @@
+:root {
+  --ink: #12292B;
+  --ink-2: #47605F;
+  --paper: #F4F8F5;
+  --card: #FFFFFF;
+  --line: #D5E2DC;
+  --peacock: #00606B;
+  --peacock-deep: #00454E;
+  --mint: #DDEFE8;
+  --turmeric: #FFC02E;
+  --turmeric-soft: #FFF1CC;
+  --danger: #A83232;
+  --danger-soft: #FBE9E7;
+  --ok: #1B6B45;
+  --ok-soft: #E0F2E7;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 48px;
+  --space-8: 72px;
+
+  --radius-control: 8px;
+  --radius-card: 14px;
+  --shadow-float: 0 8px 28px rgba(18, 41, 43, 0.16);
+
+  --font-body: "Plus Jakarta Sans", "Noto Sans Kannada", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+
+  --ease-out: cubic-bezier(.2, .7, .2, 1);
+  --dur-press: 140ms;
+  --dur-menu: 220ms;
+  --dur-page: 320ms;
+
+  --header-height: 64px;
+  --page-width: 1200px;
+  --focus-ring: 3px solid var(--peacock);
+}

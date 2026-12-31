@@ -1,4 +1,6 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useId, useRef, useState } from "react";
+import { FiMapPin } from "react-icons/fi";
+import { useLanguage } from "../i18n/LanguageContext";
 
 function placeLabel(properties) {
   return [
@@ -10,17 +12,21 @@ function placeLabel(properties) {
   ].filter((part, index, all) => part && all.indexOf(part) === index).join(", ");
 }
 
-export default function LocationSearch({ value, onChange, placeholder, ariaLabel, className = "" }) {
+export default function LocationSearch({ value, onChange, placeholder, ariaLabel, id }) {
+  const { t } = useLanguage();
   const [suggestions, setSuggestions] = useState([]);
   const [open, setOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(-1);
   const [focused, setFocused] = useState(false);
-  const inputRef = useRef(null);
-  const listId = useMemo(() => `location-suggestions-${Math.random().toString(36).slice(2)}`, []);
+  // The label of the place the visitor just picked. It is not searched again.
+  const chosenLabel = useRef("");
+  const generatedId = useId();
+  const baseId = id || `location-${generatedId.replace(/:/g, "")}`;
+  const listId = `${baseId}-list`;
 
   useEffect(() => {
     const query = value.trim();
-    if (!focused || query.length < 3) {
+    if (!focused || query.length < 3 || query === chosenLabel.current) {
       setSuggestions([]);
       setOpen(false);
       return undefined;
@@ -51,7 +57,7 @@ export default function LocationSearch({ value, onChange, placeholder, ariaLabel
           };
         }).filter((place) => place.label && Number.isFinite(place.latitude) && Number.isFinite(place.longitude));
         setSuggestions(options);
-        setOpen(focused && options.length > 0);
+        setOpen(options.length > 0);
         setActiveIndex(-1);
       } catch (error) {
         if (error.name !== "AbortError") {
@@ -68,11 +74,11 @@ export default function LocationSearch({ value, onChange, placeholder, ariaLabel
   }, [value, focused]);
 
   function choose(place) {
+    chosenLabel.current = place.label;
     onChange(place.label, place);
     setSuggestions([]);
     setOpen(false);
     setActiveIndex(-1);
-    setFocused(false);
   }
 
   function handleKeyDown(event) {
@@ -86,18 +92,22 @@ export default function LocationSearch({ value, onChange, placeholder, ariaLabel
     } else if (event.key === "Enter" && open && activeIndex >= 0) {
       event.preventDefault();
       choose(suggestions[activeIndex]);
-    } else if (event.key === "Escape") {
+    } else if (event.key === "Escape" && open) {
+      event.stopPropagation();
       setOpen(false);
     }
   }
 
   return (
-    <div className={`location-search ${className}`}>
+    <div className="location-search">
       <input
-        ref={inputRef}
+        id={baseId}
         value={value}
-        onChange={(event) => onChange(event.target.value, null)}
-        onFocus={() => { setFocused(true); if (suggestions.length) setOpen(true); }}
+        onChange={(event) => {
+          chosenLabel.current = "";
+          onChange(event.target.value, null);
+        }}
+        onFocus={() => setFocused(true)}
         onBlur={() => { setFocused(false); setOpen(false); }}
         onKeyDown={handleKeyDown}
         placeholder={placeholder}
@@ -105,25 +115,30 @@ export default function LocationSearch({ value, onChange, placeholder, ariaLabel
         aria-autocomplete="list"
         aria-expanded={open}
         aria-controls={listId}
+        aria-activedescendant={open && activeIndex >= 0 ? `${baseId}-option-${activeIndex}` : undefined}
         role="combobox"
         autoComplete="off"
       />
       {open && (
-        <ul className="location-suggestions" id={listId} role="listbox" aria-label="Location suggestions">
-          {suggestions.map((place, index) => (
-            <li key={`${place.label}-${place.latitude}-${place.longitude}`} role="option" aria-selected={activeIndex === index}>
-              <button
-                type="button"
+        <div className="location-suggestions">
+          <ul id={listId} role="listbox" aria-label={t("locationSuggestions")}>
+            {suggestions.map((place, index) => (
+              <li
+                key={`${place.label}-${place.latitude}-${place.longitude}`}
+                id={`${baseId}-option-${index}`}
+                role="option"
+                aria-selected={activeIndex === index}
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => choose(place)}
                 onMouseEnter={() => setActiveIndex(index)}
               >
-                <span aria-hidden="true">⌖</span><span>{place.label}</span>
-              </button>
-            </li>
-          ))}
-          <li className="location-attribution">Search by OpenStreetMap · Photon</li>
-        </ul>
+                <FiMapPin />
+                <span>{place.label}</span>
+              </li>
+            ))}
+          </ul>
+          <p className="location-attribution">{t("locationAttribution")}</p>
+        </div>
       )}
     </div>
   );

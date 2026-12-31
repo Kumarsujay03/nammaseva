@@ -1,12 +1,14 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import Navbar from "../components/Navbar";
+import { FiCheckCircle, FiUserCheck } from "react-icons/fi";
 import TurnstileField from "../components/TurnstileField";
-import { createWorker, isValidIndianMobile, normalizeMobile } from "../api/workers";
+import { Notice } from "../components/Ui";
+import { createWorker, getOwnWorker, isValidIndianMobile, normalizeMobile, parseExperience, parseVisitFee, photoProblem } from "../api/workers";
+import { useSession } from "../api/useSession";
 import { turnstileSiteKey } from "../config/turnstile";
-import { categories } from "../i18n/translations";
+import { categories, categoryLabel } from "../data/categories";
 import { useLanguage } from "../i18n/LanguageContext";
-import "../styles/site.css";
+import { describeError } from "../lib/errors";
 
 const initialForm = {
   name: "",
@@ -22,23 +24,43 @@ const initialForm = {
   publishedContact: false,
 };
 
+// The order in which invalid fields are looked for when focus moves to the first one.
+const FIELD_ORDER = ["name", "phone", "profession", "experience", "serviceAreas", "languages", "consultationFee", "description", "photo", "publishedContact", "turnstile"];
+
 function splitValues(value) {
   return value.split(",").map((part) => part.trim()).filter(Boolean);
 }
 
 export default function WorkerRegistration() {
   const { language, t } = useLanguage();
+  const session = useSession();
   const registrationUnavailable = import.meta.env.PROD && !turnstileSiteKey;
   const [form, setForm] = useState(initialForm);
   const [photo, setPhoto] = useState(null);
+  const [photoInputKey, setPhotoInputKey] = useState(0);
   const [photoPreview, setPhotoPreview] = useState("");
   const [turnstileToken, setTurnstileToken] = useState("");
   const [turnstileResetKey, setTurnstileResetKey] = useState(0);
   const [errors, setErrors] = useState({});
   const [submitting, setSubmitting] = useState(false);
   const [success, setSuccess] = useState(false);
-  const [requestFailed, setRequestFailed] = useState(false);
   const [requestError, setRequestError] = useState("");
+  const [existingProfile, setExistingProfile] = useState(false);
+  const fieldRefs = useRef({});
+  const pendingFocus = useRef("");
+
+  const userId = session.user?.id;
+  useEffect(() => {
+    if (!userId) {
+      setExistingProfile(false);
+      return undefined;
+    }
+    let active = true;
+    getOwnWorker(userId)
+      .then((worker) => { if (active) setExistingProfile(Boolean(worker)); })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [userId]);
 
   useEffect(() => {
     if (!photo) {
@@ -50,47 +72,54 @@ export default function WorkerRegistration() {
     return () => URL.revokeObjectURL(preview);
   }, [photo]);
 
+  // Move focus to the first invalid field once the error text is on the page.
+  useEffect(() => {
+    if (!pendingFocus.current) return;
+    const target = fieldRefs.current[pendingFocus.current];
+    pendingFocus.current = "";
+    if (target && typeof target.focus === "function") target.focus();
+  }, [errors]);
+
+  function clearMessages() {
+    setSuccess(false);
+    setRequestError("");
+  }
+
   function update(event) {
     const { name, value, checked, type } = event.target;
     setForm((current) => ({ ...current, [name]: type === "checkbox" ? checked : value }));
     setErrors((current) => ({ ...current, [name]: "" }));
-    setSuccess(false);
-    setRequestFailed(false);
-    setRequestError("");
+    clearMessages();
   }
 
   function updatePhoto(event) {
-    const selected = event.target.files?.[0] || null;
-    setPhoto(selected);
+    setPhoto(event.target.files?.[0] || null);
     setErrors((current) => ({ ...current, photo: "" }));
-    setSuccess(false);
-    setRequestFailed(false);
-    setRequestError("");
+    clearMessages();
   }
 
   function validate() {
-    const nextErrors = {};
+    const next = {};
     ["name", "phone", "profession", "experience", "serviceAreas", "description", "languages"].forEach((field) => {
-      if (!String(form[field]).trim()) nextErrors[field] = t("required");
+      if (!String(form[field]).trim()) next[field] = t("required");
     });
-    if (form.phone && !isValidIndianMobile(form.phone)) nextErrors.phone = t("invalidPhone");
-    if (form.experience && (!Number.isFinite(Number(form.experience)) || Number(form.experience) < 0)) {
-      nextErrors.experience = t("invalidExperience");
-    }
-    if (photo && (!["image/jpeg", "image/png", "image/webp"].includes(photo.type) || photo.size > 2 * 1024 * 1024)) {
-      nextErrors.photo = photo.size > 2 * 1024 * 1024 ? t("photoTooLarge") : t("invalidPhoto");
-    }
-    if (!form.publishedContact) nextErrors.publishedContact = t("consentRequired");
-    if (import.meta.env.PROD && !turnstileToken) nextErrors.turnstile = t("turnstileRequired");
-    setErrors(nextErrors);
-    return Object.keys(nextErrors).length === 0;
+    if (form.phone.trim() && !isValidIndianMobile(form.phone)) next.phone = t("invalidPhone");
+    if (form.experience.trim() && Number.isNaN(parseExperience(form.experience))) next.experience = t("invalidExperience");
+    if (Number.isNaN(parseVisitFee(form.consultationFee))) next.consultationFee = t("invalidVisitFee");
+    const problem = photoProblem(photo);
+    if (problem) next.photo = t(problem);
+    if (!form.publishedContact) next.publishedContact = t("consentRequired");
+    if (import.meta.env.PROD && !turnstileToken) next.turnstile = t("turnstileRequired");
+    const first = FIELD_ORDER.find((field) => next[field]);
+    pendingFocus.current = first || "";
+    setErrors(next);
+    return !first;
   }
 
   async function submit(event) {
     event.preventDefault();
-    setSuccess(false);
-    setRequestFailed(false);
-    setRequestError("");
+    if (submitting) return;
+    clearMessages();
     if (!validate()) return;
 
     setSubmitting(true);
@@ -98,140 +127,191 @@ export default function WorkerRegistration() {
       await createWorker({
         name: form.name.trim(),
         phone: normalizeMobile(form.phone),
+        // Always the English name, so job alerts match whatever the page language is.
         profession: form.profession,
         skills: splitValues(form.skills),
-        experience: Number(form.experience),
+        experience: parseExperience(form.experience),
         serviceAreas: splitValues(form.serviceAreas),
         description: form.description.trim(),
         languages: splitValues(form.languages),
         workingHours: form.workingHours.trim(),
-        consultationFee: form.consultationFee === "" ? null : Number(form.consultationFee),
+        consultationFee: parseVisitFee(form.consultationFee),
         publishedContact: true,
       }, photo, turnstileToken);
       setForm(initialForm);
       setPhoto(null);
-      setTurnstileToken("");
-      setTurnstileResetKey((current) => current + 1);
+      setPhotoInputKey((key) => key + 1);
       setSuccess(true);
     } catch (error) {
-      setRequestFailed(true);
-      setRequestError(error.message || t("registrationError"));
+      setRequestError(describeError(error, t, language, "registrationError"));
     } finally {
+      // A Turnstile token works once, so every attempt needs a fresh one.
+      setTurnstileToken("");
+      setTurnstileResetKey((key) => key + 1);
       setSubmitting(false);
     }
   }
 
-  function fieldError(name) {
-    return errors[name] ? <span className="field-error" role="alert">{errors[name]}</span> : null;
+  function field(name) {
+    const hasError = Boolean(errors[name]);
+    return {
+      id: `reg-${name}`,
+      name,
+      ref: (node) => { fieldRefs.current[name] = node; },
+      "aria-invalid": hasError ? "true" : undefined,
+      "aria-describedby": hasError ? `reg-${name}-error` : undefined,
+    };
   }
 
-  return (
-    <>
-      <Navbar />
-      <main className="page-shell form-shell">
-        <section className="page-heading">
-          <p className="eyebrow">{t("locationLine")}</p>
-          <h1>{t("registerTitle")}</h1>
-          <p>{t("registerCopy")}</p>
-        </section>
-        <form className="registration-form" onSubmit={submit} noValidate>
-          <p className="account-hint">Worker registration is linked to your account. <Link to="/my-profile">Sign in or create your worker account</Link> first.</p>
-          <div className="form-grid">
-            <label className="field-label">
-              {t("fullName")} *
-              <input name="name" value={form.name} onChange={update} autoComplete="name" required />
-              {fieldError("name")}
-            </label>
-            <label className="field-label">
-              {t("mobile")} *
-              <input name="phone" value={form.phone} onChange={update} inputMode="tel" autoComplete="tel-national" maxLength={15} required />
-              {fieldError("phone")}
-            </label>
-            <label className="field-label">
-              {t("profession")} *
-              <select name="profession" value={form.profession} onChange={update} required>
-                <option value="">{t("chooseProfession")}</option>
-                {categories.map((category) => (
-                  <option key={category.id} value={language === "kn" ? category.kn : category.en}>
-                    {language === "kn" ? category.kn : category.en}
-                  </option>
-                ))}
-              </select>
-              {fieldError("profession")}
-            </label>
-            <label className="field-label">
-              {t("experienceYears")} *
-              <input name="experience" type="number" min="0" max="80" step="1" value={form.experience} onChange={update} required />
-              {fieldError("experience")}
-            </label>
-            <label className="field-label">
-              {t("additionalSkills")}
-              <input name="skills" value={form.skills} onChange={update} />
-            </label>
-            <label className="field-label">
-              {t("serviceAreasInput")} *
-              <input name="serviceAreas" value={form.serviceAreas} onChange={update} placeholder={t("localityPlaceholder")} required />
-              {fieldError("serviceAreas")}
-            </label>
-            <label className="field-label">
-              {t("spokenLanguages")} *
-              <input name="languages" value={form.languages} onChange={update} placeholder={t("spokenLanguagesPlaceholder")} required />
-              {fieldError("languages")}
-            </label>
-            <label className="field-label">
-              {t("workingHoursInput")}
-              <input name="workingHours" value={form.workingHours} onChange={update} />
-            </label>
-            <label className="field-label">
-              {t("visitFeeInput")}
-              <input name="consultationFee" type="number" min="0" max="500000" step="0.01" value={form.consultationFee} onChange={update} />
-              <small className="field-help">{t("visitFeeHelp")}</small>
-            </label>
-            <label className="field-label form-span">
-              {t("description")} *
-              <textarea name="description" rows="4" maxLength="500" value={form.description} onChange={update} required />
-              {fieldError("description")}
-            </label>
-            <label className="field-label form-span">
-              {t("photo")}
-              <input name="photo" type="file" accept="image/jpeg,image/png,image/webp" onChange={updatePhoto} />
-              {photoPreview && <img className="registration-photo-preview" src={photoPreview} alt={t("photoPreview")} />}
-              {fieldError("photo")}
-            </label>
+  function fieldError(name) {
+    return errors[name]
+      ? <span className="field-error" id={`reg-${name}-error`}>{errors[name]}</span>
+      : null;
+  }
+
+  const heading = (
+    <section className="page-heading">
+      <p className="eyebrow">{t("locationLine")}</p>
+      <h1>{t("registerTitle")}</h1>
+      <p>{t("registerCopy")}</p>
+    </section>
+  );
+
+  if (existingProfile) {
+    return (
+      <div className="page-shell form-shell">
+        {heading}
+        <div className="card empty-card">
+          <FiUserCheck className="empty-icon" />
+          <h2>{t("alreadyHaveProfile")}</h2>
+          <p>{t("alreadyHaveProfileCopy")}</p>
+          <Link className="button button-primary" to="/my-profile">{t("openDashboard")}</Link>
+        </div>
+      </div>
+    );
+  }
+
+  if (success) {
+    return (
+      <div className="page-shell form-shell">
+        {heading}
+        <div className="card empty-card" role="status">
+          <FiCheckCircle className="empty-icon ok" />
+          <h2>{t("registrationSuccessTitle")}</h2>
+          <p>{t("registrationSuccess")}</p>
+          <div className="button-row">
+            <Link className="button button-primary" to="/my-profile">{t("viewYourProfile")}</Link>
+            <Link className="button button-secondary" to="/workers">{t("navFindWorkers")}</Link>
           </div>
-          <label className="checkbox-label consent-label">
-            <input name="publishedContact" type="checkbox" checked={form.publishedContact} onChange={update} />
+        </div>
+      </div>
+    );
+  }
+
+  const signedOut = session.configured && !session.loading && !session.user;
+
+  return (
+    <div className="page-shell form-shell">
+      {heading}
+      {!session.configured && <Notice kind="info">{t("accountsNeedSetup")}</Notice>}
+      {signedOut && (
+        <Notice kind="warning" className="signin-callout">
+          <p><strong>{t("registerSignInTitle")}</strong> {t("registerSignInCopy")}</p>
+          <Link className="button button-primary" to="/my-profile?redirect=/register">{t("registerSignInButton")}</Link>
+        </Notice>
+      )}
+      <form className="card form-card" onSubmit={submit} noValidate>
+        <div className="form-grid">
+          <div className="field">
+            <label className="field-label" htmlFor="reg-name">{t("fullName")} *</label>
+            <input {...field("name")} value={form.name} onChange={update} autoComplete="name" required />
+            {fieldError("name")}
+          </div>
+          <div className="field">
+            <label className="field-label" htmlFor="reg-phone">{t("mobile")} *</label>
+            <input {...field("phone")} value={form.phone} onChange={update} type="tel" inputMode="tel" autoComplete="tel" required />
+            {fieldError("phone")}
+          </div>
+          <div className="field">
+            <label className="field-label" htmlFor="reg-profession">{t("profession")} *</label>
+            <select {...field("profession")} value={form.profession} onChange={update} required>
+              <option value="">{t("chooseProfession")}</option>
+              {categories.map((category) => (
+                <option key={category.id} value={category.en}>{categoryLabel(category, language)}</option>
+              ))}
+            </select>
+            {fieldError("profession")}
+          </div>
+          <div className="field">
+            <label className="field-label" htmlFor="reg-experience">{t("experienceYears")} *</label>
+            <input {...field("experience")} type="number" inputMode="numeric" min="0" max="80" step="1" value={form.experience} onChange={update} required />
+            {fieldError("experience")}
+          </div>
+          <div className="field">
+            <label className="field-label" htmlFor="reg-skills">{t("additionalSkills")}</label>
+            <input {...field("skills")} value={form.skills} onChange={update} />
+          </div>
+          <div className="field">
+            <label className="field-label" htmlFor="reg-serviceAreas">{t("serviceAreasInput")} *</label>
+            <input {...field("serviceAreas")} value={form.serviceAreas} onChange={update} placeholder={t("localityPlaceholder")} required />
+            {fieldError("serviceAreas")}
+          </div>
+          <div className="field">
+            <label className="field-label" htmlFor="reg-languages">{t("spokenLanguages")} *</label>
+            <input {...field("languages")} value={form.languages} onChange={update} placeholder={t("spokenLanguagesPlaceholder")} required />
+            {fieldError("languages")}
+          </div>
+          <div className="field">
+            <label className="field-label" htmlFor="reg-workingHours">{t("workingHoursInput")}</label>
+            <input {...field("workingHours")} value={form.workingHours} onChange={update} />
+          </div>
+          <div className="field">
+            <label className="field-label" htmlFor="reg-consultationFee">{t("visitFeeInput")}</label>
+            <input {...field("consultationFee")} type="number" inputMode="decimal" min="0" max="500000" step="0.01" value={form.consultationFee} onChange={update} />
+            <small className="field-help">{t("visitFeeHelp")}</small>
+            {fieldError("consultationFee")}
+          </div>
+          <div className="field form-span">
+            <label className="field-label" htmlFor="reg-description">{t("description")} *</label>
+            <textarea {...field("description")} rows="4" maxLength="500" value={form.description} onChange={update} required />
+            {fieldError("description")}
+          </div>
+          <div className="field form-span">
+            <label className="field-label" htmlFor="reg-photo">{t("photo")}</label>
+            <input {...field("photo")} key={photoInputKey} type="file" accept="image/jpeg,image/png,image/webp" onChange={updatePhoto} />
+            {photoPreview && <img className="registration-photo-preview" src={photoPreview} alt={t("photoPreview")} width="110" height="110" />}
+            {fieldError("photo")}
+          </div>
+        </div>
+        <div className="field">
+          <label className="check-field consent-label" htmlFor="reg-publishedContact">
+            <input
+              {...field("publishedContact")}
+              type="checkbox"
+              checked={form.publishedContact}
+              onChange={update}
+            />
             <span>{t("publishConsent")}</span>
           </label>
           {fieldError("publishedContact")}
-          {import.meta.env.PROD && (
-            <div className="registration-antispam">
-              <TurnstileField
-                resetKey={turnstileResetKey}
-                onVerify={setTurnstileToken}
-                label={t("registrationSetupRequired")}
-              />
-              {fieldError("turnstile")}
-            </div>
-          )}
-          {success && (
-            <p className="form-message success-notice" role="status">
-              {t("registrationSuccess")} <Link to="/my-profile">View your profile</Link>
-            </p>
-          )}
-          {requestFailed && <p className="form-message error-notice" role="alert">{requestError || t("registrationError")}</p>}
-          <button
-            className="button button-primary registration-submit"
-            type="submit"
-            disabled={submitting || registrationUnavailable}
-            aria-describedby={registrationUnavailable ? "registration-setup-warning" : undefined}
-          >
-            {submitting ? t("submitting") : t("submitRegistration")}
-          </button>
-        </form>
-        <p className="form-footnote">{t("aboutNote")}</p>
-        <Link className="text-link" to="/workers">{t("findWorkers")} →</Link>
-      </main>
-    </>
+        </div>
+        {import.meta.env.PROD && (
+          <div className="registration-antispam">
+            <TurnstileField resetKey={turnstileResetKey} onVerify={setTurnstileToken} label={t("registrationSetupRequired")} />
+            <div tabIndex={-1} ref={(node) => { fieldRefs.current.turnstile = node; }}>{fieldError("turnstile")}</div>
+          </div>
+        )}
+        {requestError && <Notice kind="error">{requestError}</Notice>}
+        <button
+          className={`button button-primary registration-submit${submitting ? " is-busy" : ""}`}
+          type="submit"
+          disabled={submitting || registrationUnavailable}
+          aria-describedby={registrationUnavailable ? "registration-setup-warning" : undefined}
+        >
+          {submitting ? t("submitting") : t("submitRegistration")}
+        </button>
+      </form>
+      <p className="field-help">{t("aboutNote")}</p>
+    </div>
   );
 }

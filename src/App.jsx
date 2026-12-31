@@ -1,15 +1,16 @@
-
-import AllRoutes from './routes';
+import React from "react";
+import { IconContext } from "react-icons";
+import AllRoutes from "./routes";
 import { LanguageProvider } from "./i18n/LanguageContext";
 
-function App() {
+const iconDefaults = { attr: { "aria-hidden": "true", focusable: "false" }, className: "icon" };
+
+export default function App() {
   return (
-    <div className="App">
-      <LanguageProvider>
+    <LanguageProvider>
+      <IconContext.Provider value={iconDefaults}>
         <AllRoutes />
-      </LanguageProvider>
-    </div>
+      </IconContext.Provider>
+    </LanguageProvider>
   );
 }
-
-export default App;

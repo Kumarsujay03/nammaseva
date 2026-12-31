@@ -1,43 +1,138 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { getWorkerWorkRequests, getWorkRequestResponses, markWorkRequestRead, respondToWorkRequest } from "../../api/workRequests";
+import { Notice } from "../../components/Ui";
+import { professionLabel } from "../../data/categories";
+import { useLanguage } from "../../i18n/LanguageContext";
+import { describeError } from "../../lib/errors";
+import { formatDate, formatPrice } from "../../lib/format";
+import { usePolling } from "../../lib/usePolling";
 import WorkRequestChat from "./WorkRequestChat";
 
+const STATUS_TONE = { open: "pending", hired: "accepted", closed: "cancelled" };
+
 export default function WorkerWorkRequests({ worker, user }) {
+  const { language, t } = useLanguage();
   const [requests, setRequests] = useState([]);
   const [responses, setResponses] = useState({});
   const [activeChat, setActiveChat] = useState("");
   const [error, setError] = useState("");
   const [busyId, setBusyId] = useState("");
+  const [loaded, setLoaded] = useState(false);
+
   const load = useCallback(async () => {
-    const rows = await getWorkerWorkRequests(worker.id); setRequests(rows);
-    const pairs = await Promise.all(rows.map(async (row) => [row.id, await getWorkRequestResponses(row.id)]));
-    setResponses(Object.fromEntries(pairs));
+    try {
+      const rows = await getWorkerWorkRequests(worker.id);
+      const pairs = await Promise.all(rows.map(async (row) => [row.id, await getWorkRequestResponses(row.id)]));
+      setRequests(rows);
+      setResponses(Object.fromEntries(pairs));
+      setError("");
+    } catch (loadError) {
+      setError(describeError(loadError, t, language, "requestsLoadError"));
+    } finally {
+      setLoaded(true);
+    }
+    // The text of an error is not worth reloading for.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [worker.id]);
-  useEffect(() => { load().catch((e) => setError(e.message || "Could not load local work requests.")); }, [load]);
-  useEffect(() => { const timer = window.setInterval(() => load().catch((e) => setError(e.message || "Could not refresh work requests.")), 15000); return () => window.clearInterval(timer); }, [load]);
+
+  useEffect(() => { load(); }, [load]);
+  usePolling(load, 15000);
+
+  // Called on pointer enter and on keyboard focus, so it also works on phones.
   async function markRead(row) {
     if (row.read_at) return;
-    try { await markWorkRequestRead(row.notification_id); setRequests((items) => items.map((item) => item.id === row.id ? { ...item, read_at: new Date().toISOString() } : item)); }
-    catch (e) { setError(e.message || "Could not update notification."); }
+    try {
+      await markWorkRequestRead(row.notification_id);
+      setRequests((items) => items.map((item) => (item.id === row.id ? { ...item, read_at: new Date().toISOString() } : item)));
+    } catch (readError) {
+      setError(describeError(readError, t, language, "notificationError"));
+    }
   }
+
   async function interest(row) {
-    setBusyId(row.id); setError("");
-    try { await respondToWorkRequest(row, worker, "I’m interested and available to discuss this work."); await load(); setActiveChat(row.id); }
-    catch (e) { setError(e.message || "Could not send your response. You may have already replied."); }
-    finally { setBusyId(""); }
+    if (busyId) return;
+    setBusyId(row.id);
+    setError("");
+    try {
+      await respondToWorkRequest(row, worker, t("interestedMessage"));
+      await load();
+      setActiveChat(row.id);
+    } catch (respondError) {
+      setError(describeError(respondError, t, language, "respondError"));
+    } finally {
+      setBusyId("");
+    }
   }
-  return <section className="work-requests-section worker-work-requests">
-    <div className="customer-section-heading"><div><p className="eyebrow">LOCAL OPPORTUNITIES</p><h2>Customer work requests</h2></div><span className="booking-count">{requests.filter((r) => !r.read_at).length} new · {requests.length} total</span></div>
-    <p className="work-request-intro">Customers post upcoming work in your service area. Respond if you are available; a private chat opens with the customer.</p>
-    {error && <p className="account-message account-error" role="alert">{error}</p>}
-    {requests.length ? <div className="booking-list">{requests.map((row) => {
-      const ownResponse = (responses[row.id] || []).find((reply) => reply.worker_user_id === user.id);
-      return <article className={`booking-card work-request-card${row.read_at ? "" : " work-request-unread"}`} key={row.id} onMouseEnter={() => markRead(row)}>
-        <div className="booking-card-top"><div><p className="eyebrow">{row.service} · {row.area}</p><h3>{row.title}</h3><p>Customer: {row.customer_name}</p></div><span className={`booking-status status-${row.status === "open" ? "pending" : row.status === "hired" ? "accepted" : "cancelled"}`}>{row.status === "open" ? "Open" : row.status}</span></div>
-        <p>{row.description}</p><p className="booking-meta">{row.budget !== null ? `Budget / offer: ₹${Number(row.budget).toLocaleString("en-IN")}` : "Budget not specified"}{row.desired_date ? ` · Preferred date: ${row.desired_date}` : ""}</p>
-        {row.status === "open" && !ownResponse && <button className="button button-primary" disabled={busyId === row.id} onClick={() => interest(row)}>{busyId === row.id ? "Sending…" : "I’m available — respond"}</button>}
-        {ownResponse && <><p className="work-interest-note">You responded {new Date(ownResponse.created_at).toLocaleDateString()}. The customer can now message you.</p><button className="button button-secondary" onClick={() => setActiveChat(activeChat === row.id ? "" : row.id)}>{activeChat === row.id ? "Close chat" : "Open private chat"}</button>{activeChat === row.id && <WorkRequestChat requestId={row.id} currentUserId={user.id} otherUserId={row.customer_id} otherName={row.customer_name} />}</>}
-      </article>;
-    })}</div> : <div className="account-card account-empty"><h3>No matching posts yet</h3><p>New customer requests for {worker.profession} around {Array.isArray(worker.service_areas) ? worker.service_areas.join(", ") : "your area"} appear here.</p></div>}
-  </section>;
+
+  const unread = requests.filter((request) => !request.read_at).length;
+
+  return (
+    <section id="work-requests" className="dash-section" aria-labelledby="worker-requests-title">
+      <div className="section-title-row">
+        <div>
+          <p className="eyebrow">{t("localOpportunities")}</p>
+          <h2 id="worker-requests-title">{t("customerWorkRequests")}</h2>
+        </div>
+        <span className="count-pill">{t("newAndTotal", { unread, count: requests.length })}</span>
+      </div>
+      <p className="section-copy">{t("workerRequestsIntro")}</p>
+      {error && <Notice kind="error">{error}</Notice>}
+      {!loaded ? (
+        <div className="skeleton skeleton-block" role="status" aria-label={t("loading")} />
+      ) : requests.length ? (
+        <div className="stack">
+          {requests.map((row) => {
+            const ownResponse = (responses[row.id] || []).find((reply) => reply.worker_user_id === user.id);
+            const chatOpen = activeChat === row.id;
+            return (
+              <article
+                className={`card request-card${row.read_at ? "" : " is-unread"}`}
+                key={row.id}
+                tabIndex={row.read_at ? undefined : 0}
+                aria-label={row.read_at ? undefined : t("unreadRequest", { title: row.title })}
+                onPointerEnter={() => markRead(row)}
+                onFocus={() => markRead(row)}
+              >
+                <div className="card-top">
+                  <div>
+                    <p className="eyebrow">{professionLabel(row.service, language)} · {row.area}</p>
+                    <h3>{row.title}</h3>
+                    <p>{t("customerLine", { name: row.customer_name })}</p>
+                  </div>
+                  <span className={`status-pill status-${STATUS_TONE[row.status] || "cancelled"}`}>{t(`requestStatus_${row.status}`)}</span>
+                </div>
+                <p className="user-text">{row.description}</p>
+                <p className="meta-line">
+                  {row.budget !== null && row.budget !== undefined ? t("budgetOfferLine", { amount: formatPrice(row.budget, language) }) : t("budgetNotSpecified")}
+                  {row.desired_date ? ` · ${t("preferredDateLine", { date: formatDate(row.desired_date, language) })}` : ""}
+                </p>
+                {row.status === "open" && !ownResponse && (
+                  <button type="button" className={`button button-primary${busyId === row.id ? " is-busy" : ""}`} disabled={Boolean(busyId)} onClick={() => interest(row)}>
+                    {busyId === row.id ? t("sending") : t("imAvailable")}
+                  </button>
+                )}
+                {ownResponse && (
+                  <>
+                    <p className="interest-note">{t("youResponded", { date: formatDate(ownResponse.created_at, language) })}</p>
+                    <button type="button" className="button button-secondary" aria-expanded={chatOpen} onClick={() => setActiveChat(chatOpen ? "" : row.id)}>
+                      {chatOpen ? t("closeChat") : t("openPrivateChat")}
+                    </button>
+                    {chatOpen && <WorkRequestChat requestId={row.id} currentUserId={user.id} otherUserId={row.customer_id} otherName={row.customer_name} />}
+                  </>
+                )}
+              </article>
+            );
+          })}
+        </div>
+      ) : (
+        <div className="card empty-card">
+          <h3>{t("noMatchingPosts")}</h3>
+          <p>{t("noMatchingPostsCopy", {
+            profession: professionLabel(worker.profession, language),
+            areas: Array.isArray(worker.service_areas) && worker.service_areas.length ? worker.service_areas.join(", ") : t("yourArea"),
+          })}</p>
+        </div>
+      )}
+    </section>
+  );
 }

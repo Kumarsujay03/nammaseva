@@ -1,4 +1,6 @@
 import { getSupabase } from "./supabase";
+import { AppError } from "../lib/errors";
+import { isValidIndianMobile, normalizeMobile } from "./workers";
 
 const BOOKING_FIELDS = "id,worker_id,worker_name,worker_profession,customer_name,customer_phone,service,customer_note,preferred_date,status,created_at,updated_at";
 
@@ -17,11 +19,11 @@ export async function saveCustomerProfile(userId, values) {
   const payload = {
     user_id: userId,
     full_name: String(values.full_name || "").trim(),
-    phone: String(values.phone || "").replace(/\D/g, "").slice(-10),
+    phone: normalizeMobile(values.phone),
     updated_at: new Date().toISOString(),
   };
-  if (!payload.full_name || payload.full_name.length > 100) throw new Error("Enter your name (up to 100 characters).");
-  if (!/^[6-9]\d{9}$/.test(payload.phone)) throw new Error("Enter a valid 10-digit Indian mobile number.");
+  if (!payload.full_name || payload.full_name.length > 100) throw new AppError("invalidCustomerName", "Enter your name (up to 100 characters).");
+  if (!isValidIndianMobile(values.phone)) throw new AppError("invalidPhone", "Enter a valid 10-digit Indian mobile number.");
   const { data, error } = await getSupabase().from("customer_profiles")
     .upsert(payload, { onConflict: "user_id" }).select("user_id,full_name,phone").single();
   fail(error);
@@ -31,16 +33,16 @@ export async function saveCustomerProfile(userId, values) {
 export async function createBooking(booking) {
   const { data: { user }, error: authError } = await getSupabase().auth.getUser();
   fail(authError);
-  if (!user) throw new Error("Sign in before booking a worker.");
+  if (!user) throw new AppError("bookingSignIn", "Sign in before booking a worker.");
   const { data, error } = await getSupabase().from("bookings").insert({ ...booking, customer_id: user.id })
     .select(BOOKING_FIELDS).single();
   fail(error);
   return data;
 }
 
-export async function getCustomerBookings() {
+export async function getCustomerBookings(userId) {
   const { data, error } = await getSupabase().from("bookings")
-    .select(BOOKING_FIELDS).order("created_at", { ascending: false });
+    .select(BOOKING_FIELDS).eq("customer_id", userId).order("created_at", { ascending: false });
   fail(error);
   return data || [];
 }

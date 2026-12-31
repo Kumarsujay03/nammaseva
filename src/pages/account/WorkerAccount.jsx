@@ -1,185 +1,354 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import Navbar from "../../components/Navbar";
+import { FiLogOut } from "react-icons/fi";
 import { getSupabase } from "../../api/supabase";
+import { buildWorkerUpdates, deleteOwnWorker, getOwnWorker, getOwnWorkerReviews, photoProblem, saveOwnWorker, setOwnAvailability } from "../../api/workers";
+import AccountGate from "../../components/AccountGate";
+import { Notice } from "../../components/Ui";
+import { Rating } from "../../components/WorkerCard";
+import { categories, categoryLabel, professionLabel } from "../../data/categories";
+import { useLanguage } from "../../i18n/LanguageContext";
+import { describeError } from "../../lib/errors";
+import { formatDate } from "../../lib/format";
 import WorkerBookings from "./WorkerBookings";
 import WorkerWorkRequests from "./WorkerWorkRequests";
-import "../../styles/account.css";
 
-const editableFields = [
-  ["name", "Full name"], ["phone", "Mobile number"], ["profession", "Profession"],
-  ["experience", "Years of experience"], ["service_areas", "Service areas (comma separated)"],
-  ["skills", "Skills (comma separated)"], ["languages", "Languages (comma separated)"],
-  ["working_hours", "Working hours"], ["consultation_fee", "First visit / inspection fee (₹)"], ["description", "About your work"],
+const AVAILABILITY = ["available", "busy", "unavailable"];
+// [field, label key, input kind]
+const FIELDS = [
+  ["name", "fullName", "text"],
+  ["phone", "mobile", "tel"],
+  ["profession", "profession", "profession"],
+  ["experience", "experienceYears", "number"],
+  ["service_areas", "serviceAreasInput", "text"],
+  ["skills", "skillsInput", "text"],
+  ["languages", "languagesInput", "text"],
+  ["working_hours", "workingHoursInput", "text"],
+  ["consultation_fee", "visitFeeInput", "fee"],
+  ["description", "aboutYourWork", "textarea"],
 ];
-const listFields = new Set(["service_areas", "skills", "languages"]);
-const asList = (value) => (Array.isArray(value) ? value.join(", ") : value || "");
+const FIELD_ORDER = FIELDS.map(([field]) => field);
 
-export default function WorkerAccount() {
-  const supabaseConfigured = Boolean(import.meta.env.VITE_SUPABASE_URL && import.meta.env.VITE_SUPABASE_ANON_KEY);
-  const supabase = useMemo(() => (supabaseConfigured ? getSupabase() : null), [supabaseConfigured]);
+function toForm(worker) {
+  const category = categories.find((item) => item.kn === worker.profession);
+  return {
+    name: worker.name || "",
+    phone: worker.phone || "",
+    profession: category ? category.en : worker.profession || "",
+    experience: worker.experience ?? "",
+    service_areas: (worker.service_areas || []).join(", "),
+    skills: (worker.skills || []).join(", "),
+    languages: (worker.languages || []).join(", "),
+    working_hours: worker.working_hours || "",
+    consultation_fee: worker.consultation_fee ?? "",
+    description: worker.description || "",
+  };
+}
+
+function Dashboard({ user }) {
+  const { language, t } = useLanguage();
   const navigate = useNavigate();
-  const [user, setUser] = useState(null);
   const [worker, setWorker] = useState(null);
   const [reviews, setReviews] = useState([]);
-  const [photo, setPhoto] = useState(null);
   const [form, setForm] = useState({});
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [mode, setMode] = useState("signin");
-  const [busy, setBusy] = useState(false);
+  const [fieldErrors, setFieldErrors] = useState({});
+  const [photo, setPhoto] = useState(null);
+  const [photoInputKey, setPhotoInputKey] = useState(0);
+  const [photoError, setPhotoError] = useState("");
+  const [loaded, setLoaded] = useState(false);
+  const [busy, setBusy] = useState("");
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  const fieldRefs = useRef({});
+  const pendingFocus = useRef("");
 
-  const loadProfile = useCallback(async () => {
-    if (!supabase) return;
-    setError("");
+  const load = useCallback(async () => {
     try {
-      const { data: { session }, error: authError } = await supabase.auth.getSession();
-      if (authError) throw authError;
-      const signedInUser = session?.user || null;
-      setUser(signedInUser || null);
-      if (!signedInUser) { setWorker(null); return; }
-      const { data, error: workerError } = await supabase.from("workers")
-        .select("id,user_id,name,phone,profession,skills,experience,service_areas,description,languages,working_hours,consultation_fee,photo_path,published_contact,status,availability_status,verified,created_at")
-        .eq("user_id", signedInUser.id).maybeSingle();
-      if (workerError) throw workerError;
-      setWorker(data || null);
-      if (!data) return;
-      setForm(data);
-      const [{ data: reviewRows, error: reviewError }, photoResult] = await Promise.all([
-        supabase.from("reviews").select("id,rating,text,created_at").eq("worker_id", data.id).eq("status", "approved").order("created_at", { ascending: false }),
-        data.photo_path ? supabase.storage.from("worker-photos").createSignedUrl(data.photo_path, 3600) : Promise.resolve({ data: null, error: null }),
-      ]);
-      if (reviewError) throw reviewError;
-      if (photoResult.error) throw photoResult.error;
-      setReviews(reviewRows || []);
-      setWorker({ ...data, photoUrl: photoResult.data?.signedUrl || "" });
-    } catch (loadError) { setError(loadError.message || "Could not load your profile."); }
-  }, [supabase]);
-
-  useEffect(() => { if (supabase) loadProfile(); }, [loadProfile, supabase]);
-
-  async function authenticate(event) {
-    event.preventDefault(); setBusy(true); setError(""); setMessage("");
-    try {
-      if (mode === "signup") {
-        const { data, error: authError } = await supabase.auth.signUp({ email: email.trim(), password });
-        if (authError) throw authError;
-        if (!data.session) setMessage("Account created. Sign in to continue to your worker profile.");
-        else { setMessage("Account created. You can now register your worker profile."); await loadProfile(); }
-      } else {
-        const { error: authError } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
-        if (authError) throw authError;
-        await loadProfile();
+      const own = await getOwnWorker(user.id);
+      setWorker(own);
+      if (own) {
+        setForm(toForm(own));
+        setReviews(await getOwnWorkerReviews(own.id));
       }
-    } catch (authError) { setError(authError.message || "Sign-in failed."); }
-    finally { setBusy(false); }
+      setError("");
+    } catch (loadError) {
+      setError(describeError(loadError, t, language, "profileLoadError"));
+    } finally {
+      setLoaded(true);
+    }
+    // The text of an error is not worth reloading for.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user.id]);
+
+  useEffect(() => { load(); }, [load]);
+
+  useEffect(() => {
+    if (!pendingFocus.current) return;
+    const target = fieldRefs.current[pendingFocus.current];
+    pendingFocus.current = "";
+    if (target) target.focus();
+  }, [fieldErrors, photoError]);
+
+  function setField(field, value) {
+    setForm((current) => ({ ...current, [field]: value }));
+    setFieldErrors((current) => ({ ...current, [field]: "" }));
   }
 
   async function saveProfile(event) {
-    event.preventDefault(); setBusy(true); setError(""); setMessage("");
+    event.preventDefault();
+    if (busy) return;
+    setError("");
+    setMessage("");
+    const { errors, updates } = buildWorkerUpdates(form);
+    const problem = photoProblem(photo);
+    const first = FIELD_ORDER.find((field) => errors[field]) || (problem ? "photo" : "");
+    setFieldErrors(Object.fromEntries(Object.entries(errors).map(([field, key]) => [field, t(key)])));
+    setPhotoError(problem ? t(problem) : "");
+    if (first) {
+      pendingFocus.current = first;
+      return;
+    }
+    setBusy("save");
     try {
-      const updates = {};
-      for (const [field] of editableFields) {
-        const raw = form[field];
-        updates[field] = listFields.has(field)
-          ? String(asList(raw)).split(",").map((item) => item.trim()).filter(Boolean)
-          : field === "experience" ? Number(raw) : field === "consultation_fee" ? (raw === "" ? null : Number(raw)) : String(raw || "").trim();
-      }
-      if (photo) {
-        if (!["image/jpeg", "image/png", "image/webp"].includes(photo.type) || photo.size > 2 * 1024 * 1024) {
-          throw new Error("Choose a JPEG, PNG, or WebP photo smaller than 2 MB.");
-        }
-        const extension = photo.type === "image/png" ? "png" : photo.type === "image/webp" ? "webp" : "jpg";
-        const path = `${worker.id}/profile.${extension}`;
-        const { error: uploadError } = await supabase.storage.from("worker-photos").upload(path, photo, { upsert: true, contentType: photo.type });
-        if (uploadError) throw uploadError;
-        updates.photo_path = path;
-      }
-      const { error: updateError } = await supabase.from("workers").update(updates).eq("id", worker.id);
-      if (updateError) throw updateError;
-      if (photo && worker.photo_path && worker.photo_path !== updates.photo_path) {
-        const { error: cleanupError } = await supabase.storage.from("worker-photos").remove([worker.photo_path]);
-        if (cleanupError) console.warn("Old profile photo cleanup failed:", cleanupError.message);
-      }
-      setPhoto(null); setMessage("Your profile has been updated."); await loadProfile();
-    } catch (saveError) { setError(saveError.message || "Could not save your profile."); }
-    finally { setBusy(false); }
+      await saveOwnWorker(worker, updates, photo);
+      setPhoto(null);
+      setPhotoInputKey((key) => key + 1);
+      setMessage(t("profileUpdated"));
+      await load();
+    } catch (saveError) {
+      setError(describeError(saveError, t, language, "profileSaveError"));
+    } finally {
+      setBusy("");
+    }
   }
 
   async function deleteProfile() {
-    if (!window.confirm("Delete your worker profile? This also removes its published reviews and cannot be undone.")) return;
-    setBusy(true); setError(""); setMessage("");
+    if (busy || !window.confirm(t("confirmDeleteProfile"))) return;
+    setBusy("delete");
+    setError("");
+    setMessage("");
     try {
-      if (worker.photo_path) {
-        const { error: photoError } = await supabase.storage.from("worker-photos").remove([worker.photo_path]);
-        if (photoError) throw photoError;
-      }
-      const { error: deleteError } = await supabase.from("workers").delete().eq("id", worker.id);
-      if (deleteError) throw deleteError;
-      await supabase.auth.signOut(); navigate("/");
-    } catch (deleteError) { setError(deleteError.message || "Could not delete your profile."); }
-    finally { setBusy(false); }
+      await deleteOwnWorker(worker);
+      await getSupabase().auth.signOut();
+      navigate("/");
+    } catch (deleteError) {
+      setError(describeError(deleteError, t, language, "profileDeleteError"));
+      setBusy("");
+    }
   }
 
-  async function setAvailability(availability_status) {
-    setBusy(true); setError(""); setMessage("");
+  async function changeAvailability(status) {
+    if (busy) return;
+    setBusy("availability");
+    setError("");
+    setMessage("");
     try {
-      const { data, error: updateError } = await supabase.from("workers").update({ availability_status }).eq("id", worker.id).select("availability_status").single();
-      if (updateError) throw updateError;
-      setWorker({ ...worker, availability_status: data.availability_status });
-      setMessage("Your availability has been updated.");
-    } catch (availabilityError) { setError(availabilityError.message || "Could not update your availability."); }
-    finally { setBusy(false); }
+      const saved = await setOwnAvailability(worker.id, status);
+      setWorker((current) => ({ ...current, availability_status: saved }));
+      setMessage(t("availabilityUpdated"));
+    } catch (availabilityError) {
+      setError(describeError(availabilityError, t, language, "availabilityError"));
+    } finally {
+      setBusy("");
+    }
   }
 
-  async function signOut() { await supabase.auth.signOut(); setUser(null); setWorker(null); setMessage("You are signed out."); }
+  async function signOut() {
+    try {
+      await getSupabase().auth.signOut();
+    } catch (signOutError) {
+      setError(describeError(signOutError, t, language, "signOutError"));
+    }
+  }
 
-  return <><Navbar /><main className="page-shell worker-account-shell">
-    <section className="page-heading"><p className="eyebrow">WORKER DASHBOARD</p><h1>My worker profile</h1><p>Manage your public details, location, profile photo, and customer feedback.</p></section>
-    {error && <p className="account-message account-error" role="alert">{error}</p>}
-    {message && <p className="account-message account-success" role="status">{message}</p>}
-    {!supabase ? <section className="account-card account-auth"><h2>Profile accounts need setup</h2><p>This site is online, but its Supabase connection is not configured yet. Add the Supabase URL and anon key in Vercel Environment Variables, then redeploy to enable worker sign-in and profile management.</p></section> : !user ? <section className="account-card account-auth">
-      <h2>{mode === "signin" ? "Sign in to your account" : "Create a worker account"}</h2>
-      <p>After you submit your worker details, your profile appears in the public directory right away.</p>
-      <form onSubmit={authenticate}>
-        <label>Email<input type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} /></label>
-        <label>Password<input type="password" autoComplete={mode === "signin" ? "current-password" : "new-password"} minLength="8" required value={password} onChange={(e) => setPassword(e.target.value)} /></label>
-        <button className="button button-primary" disabled={busy}>{busy ? "Please wait…" : mode === "signin" ? "Sign in" : "Create account"}</button>
-      </form>
-      <button className="account-mode-toggle" onClick={() => { setMode(mode === "signin" ? "signup" : "signin"); setError(""); setMessage(""); }}>
-        {mode === "signin" ? "New worker? Create an account" : "Already registered? Sign in"}
+  function renderField([field, labelKey, kind]) {
+    const id = `worker-${field}`;
+    const errorText = fieldErrors[field];
+    const common = {
+      id,
+      ref: (node) => { fieldRefs.current[field] = node; },
+      "aria-invalid": errorText ? "true" : undefined,
+      "aria-describedby": errorText ? `${id}-error` : undefined,
+      value: form[field] ?? "",
+      onChange: (event) => setField(field, event.target.value),
+    };
+    let control;
+    if (kind === "textarea") {
+      control = <textarea {...common} rows="4" maxLength="500" />;
+    } else if (kind === "profession") {
+      const known = categories.some((category) => category.en === form.profession);
+      control = (
+        <select {...common}>
+          <option value="">{t("chooseProfession")}</option>
+          {!known && form.profession && <option value={form.profession}>{form.profession}</option>}
+          {categories.map((category) => (
+            <option key={category.id} value={category.en}>{categoryLabel(category, language)}</option>
+          ))}
+        </select>
+      );
+    } else if (kind === "number") {
+      control = <input {...common} type="number" inputMode="numeric" min="0" max="80" step="1" />;
+    } else if (kind === "fee") {
+      control = <input {...common} type="number" inputMode="decimal" min="0" max="500000" step="0.01" />;
+    } else {
+      control = <input {...common} type={kind} inputMode={kind === "tel" ? "tel" : undefined} />;
+    }
+    return (
+      <div key={field} className={`field${field === "description" ? " form-span" : ""}`}>
+        <label className="field-label" htmlFor={id}>{t(labelKey)}</label>
+        {control}
+        {field === "consultation_fee" && <small className="field-help">{t("visitFeeDashboardHelp")}</small>}
+        {errorText && <span className="field-error" id={`${id}-error`}>{errorText}</span>}
+      </div>
+    );
+  }
+
+  const heading = (
+    <section className="page-heading">
+      <p className="eyebrow">{t("workerDashboard")}</p>
+      <h1>{t("workerTitle")}</h1>
+      <p>{t("workerCopy")}</p>
+    </section>
+  );
+  const topline = (
+    <div className="dash-topline">
+      <span className="user-text">{t("signedInAs", { email: user.email })}</span>
+      <button type="button" className="button button-quiet" onClick={signOut}>
+        <FiLogOut />
+        <span>{t("signOut")}</span>
       </button>
-    </section> : <section className="account-card">
-      <div className="account-topline"><span>Signed in as {user.email}</span><button className="account-mode-toggle" onClick={signOut}>Sign out</button></div>
-      {!worker ? <div className="account-empty"><h2>Your worker profile is ready to be set up</h2><p>Complete the worker registration form to create your listing. It will appear here afterward so you can manage it.</p><Link className="button button-primary" to="/register">Register your worker profile →</Link></div> :
-        <>
-          <div className="account-profile-heading">
-            {worker.photoUrl ? <img src={worker.photoUrl} alt={`${worker.name} profile`} /> : <div className="account-avatar" aria-hidden="true">{worker.name?.slice(0, 1)}</div>}
-            <div><h2>{worker.name}</h2><p>{worker.profession} · <span className={`worker-status status-${worker.status}`}>{worker.status}</span></p></div>
-          </div>
-          <section className="worker-availability-control" aria-labelledby="availability-heading">
-            <div><h3 id="availability-heading">Your availability</h3><p>Customers see this on your public profile. Active Namma Seva jobs can mark you busy automatically.</p></div>
-            <div className="availability-actions">
-              <button type="button" className={`availability-option ${worker.availability_status === "available" ? "is-selected" : ""}`} disabled={busy || worker.availability_status === "available"} onClick={() => setAvailability("available")}>Available</button>
-              <button type="button" className={`availability-option ${worker.availability_status === "busy" ? "is-selected" : ""}`} disabled={busy || worker.availability_status === "busy"} onClick={() => setAvailability("busy")}>Busy</button>
-              <button type="button" className={`availability-option ${worker.availability_status === "unavailable" ? "is-selected" : ""}`} disabled={busy || worker.availability_status === "unavailable"} onClick={() => setAvailability("unavailable")}>Unavailable</button>
+    </div>
+  );
+
+  if (!loaded) {
+    return (
+      <div className="page-shell dashboard-shell">
+        {heading}
+        <div className="skeleton skeleton-block" role="status" aria-label={t("loading")} />
+      </div>
+    );
+  }
+
+  if (!worker) {
+    return (
+      <div className="page-shell dashboard-shell">
+        {heading}
+        {topline}
+        {error && <Notice kind="error">{error}</Notice>}
+        <div className="card empty-card">
+          <h2>{t("profileNotSetUp")}</h2>
+          <p>{t("profileNotSetUpCopy")}</p>
+          <Link className="button button-primary" to="/register">{t("registerYourProfile")}</Link>
+        </div>
+      </div>
+    );
+  }
+
+  const averageValue = reviews.length ? reviews.reduce((sum, review) => sum + review.rating, 0) / reviews.length : 0;
+  const rating = reviews.length ? { average: Math.round(averageValue * 10) / 10, count: reviews.length } : null;
+
+  return (
+    <div className="page-shell dashboard-shell">
+      {heading}
+      {topline}
+      <div className="card profile-summary">
+        {worker.photoUrl
+          ? <img className="account-photo" src={worker.photoUrl} alt="" width="82" height="82" decoding="async" />
+          : <div className="account-avatar" aria-hidden="true">{worker.name?.slice(0, 1)}</div>}
+        <div>
+          <h2>{worker.name}</h2>
+          <p>
+            {professionLabel(worker.profession, language)} · <span className={`worker-status status-${worker.status}`}>{t(`profileStatus_${worker.status}`)}</span>
+          </p>
+        </div>
+      </div>
+      <nav className="anchor-chips" aria-label={t("onThisPage")}>
+        <Link className="chip" to="#availability">{t("yourAvailability")}</Link>
+        <Link className="chip" to="#bookings">{t("customerBookings")}</Link>
+        <Link className="chip" to="#work-requests">{t("customerWorkRequests")}</Link>
+        <Link className="chip" to="#profile">{t("yourProfile")}</Link>
+        <Link className="chip" to="#feedback">{t("customerFeedback")}</Link>
+      </nav>
+      {message && <Notice kind="success">{message}</Notice>}
+      {error && <Notice kind="error">{error}</Notice>}
+
+      <section id="availability" className="dash-section card availability-control" aria-labelledby="availability-heading">
+        <div>
+          <h2 id="availability-heading">{t("yourAvailability")}</h2>
+          <p>{t("availabilityCopy")}</p>
+        </div>
+        <div className="availability-actions" role="group" aria-label={t("yourAvailability")}>
+          {AVAILABILITY.map((status) => (
+            <button
+              key={status}
+              type="button"
+              className={`availability-option${worker.availability_status === status ? " is-selected" : ""}`}
+              aria-pressed={worker.availability_status === status}
+              disabled={Boolean(busy)}
+              onClick={() => changeAvailability(status)}
+            >
+              {t(`availability_${status}`)}
+            </button>
+          ))}
+        </div>
+      </section>
+
+      <WorkerBookings workerId={worker.id} />
+      <WorkerWorkRequests worker={worker} user={user} />
+
+      <section id="profile" className="dash-section" aria-labelledby="profile-title">
+        <h2 id="profile-title">{t("yourProfile")}</h2>
+        <form className="card form-card" onSubmit={saveProfile} noValidate>
+          <div className="form-grid">
+            {FIELDS.map(renderField)}
+            <div className="field form-span">
+              <label className="field-label" htmlFor="worker-photo">{t("changePhoto")}</label>
+              <input
+                id="worker-photo"
+                key={photoInputKey}
+                ref={(node) => { fieldRefs.current.photo = node; }}
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                aria-invalid={photoError ? "true" : undefined}
+                aria-describedby={photoError ? "worker-photo-error" : "worker-photo-help"}
+                onChange={(event) => { setPhoto(event.target.files?.[0] || null); setPhotoError(""); }}
+              />
+              <small className="field-help" id="worker-photo-help">{t("photoHelp")}</small>
+              {photoError && <span className="field-error" id="worker-photo-error">{photoError}</span>}
             </div>
-          </section>
-          <form className="account-edit-form" onSubmit={saveProfile}>
-            {editableFields.map(([field, label]) => <label key={field} className={field === "description" ? "account-span" : ""}>{label}
-              {field === "description" ? <textarea rows="4" maxLength="500" value={form[field] || ""} onChange={(e) => setForm({ ...form, [field]: e.target.value })} required /> :
-                <input type={field === "experience" || field === "consultation_fee" ? "number" : "text"} min={field === "experience" || field === "consultation_fee" ? "0" : undefined} max={field === "consultation_fee" ? "500000" : undefined} step={field === "consultation_fee" ? "0.01" : undefined} value={form[field] ?? ""} onChange={(e) => setForm({ ...form, [field]: e.target.value })} required={["name", "phone", "profession", "experience", "service_areas", "languages"].includes(field)} />}
-              {field === "consultation_fee" && <small className="field-help">Only the first visit / inspection fee. Confirm the actual work estimate with the customer after inspection.</small>}
-            </label>)}
-            <label className="account-span">Change profile photo<input type="file" accept="image/jpeg,image/png,image/webp" onChange={(e) => setPhoto(e.target.files?.[0] || null)} /><small>JPEG, PNG, or WebP · max 2 MB</small></label>
-            <div className="account-span account-actions"><button className="button button-primary" disabled={busy}>{busy ? "Saving…" : "Save changes"}</button><button type="button" className="account-delete" disabled={busy} onClick={deleteProfile}>Delete my profile</button></div>
-          </form>
-          <section className="account-feedback"><h2>Customer feedback</h2>{reviews.length ? reviews.map((review) => <article key={review.id}><strong>{"★".repeat(review.rating)}{"☆".repeat(5 - review.rating)} <time>{new Date(review.created_at).toLocaleDateString()}</time></strong><p>{review.text || "Rating only"}</p></article>) : <p>No approved feedback yet. Customer reviews will appear here.</p>}</section>
-          <WorkerBookings workerId={worker.id} />
-          <div id="work-requests"><WorkerWorkRequests worker={worker} user={user} /></div>
-        </>}
-    </section>}
-  </main></>;
+          </div>
+          <div className="button-row">
+            <button className={`button button-primary${busy === "save" ? " is-busy" : ""}`} disabled={Boolean(busy)}>
+              {busy === "save" ? t("saving") : t("saveChanges")}
+            </button>
+            <button type="button" className="button button-danger" disabled={Boolean(busy)} onClick={deleteProfile}>
+              {t("deleteMyProfile")}
+            </button>
+          </div>
+        </form>
+      </section>
+
+      <section id="feedback" className="dash-section" aria-labelledby="feedback-title">
+        <h2 id="feedback-title">{t("customerFeedback")}</h2>
+        {rating && <Rating rating={rating} />}
+        {reviews.length ? (
+          <div className="stack">
+            {reviews.map((review) => (
+              <article className="card" key={review.id}>
+                <p className="worker-rating">
+                  <strong>{t("ratingOutOf", { rating: review.rating })}</strong>
+                  <time dateTime={review.created_at}>{formatDate(review.created_at, language)}</time>
+                </p>
+                <p className="user-text">{review.text || t("ratingOnly")}</p>
+              </article>
+            ))}
+          </div>
+        ) : <p className="muted">{t("noFeedbackYet")}</p>}
+      </section>
+    </div>
+  );
+}
+
+export default function WorkerAccount() {
+  return <AccountGate kind="worker">{(user) => <Dashboard user={user} />}</AccountGate>;
 }

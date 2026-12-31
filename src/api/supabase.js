@@ -2,6 +2,10 @@ import { createClient } from "@supabase/supabase-js";
 
 let client;
 
+export function isSupabaseConfigured() {
+  return Boolean(import.meta.env.VITE_SUPABASE_URL && import.meta.env.VITE_SUPABASE_ANON_KEY);
+}
+
 export function getSupabase() {
   const url = import.meta.env.VITE_SUPABASE_URL;
   const anonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;

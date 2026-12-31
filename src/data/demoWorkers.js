@@ -535,6 +535,32 @@ export const demoWorkers = [
     pricing: "Sample: from ₹150 per service",
     phone: "", photo: "", publishedContact: false, status: "demo", verified: false, isDemo: true,
   },
+  {
+    id: "demo-salon-1",
+    name: "Imran (Demo)",
+    profession: "Salon & Grooming",
+    skills: ["Haircut", "Beard trim", "Hair colour", "Head massage"],
+    experience: 8,
+    serviceAreas: ["Tumakuru City", "B.H. Road", "K.R. Extension"],
+    description: "Fictional sample profile for preview only. Not a real worker — cannot be contacted or booked.",
+    languages: ["Kannada", "Hindi"],
+    workingHours: "Sample: Monday to Saturday, 10 AM – 8 PM",
+    pricing: "Sample: haircut from ₹150",
+    phone: "", photo: "", publishedContact: false, status: "demo", verified: false, isDemo: true,
+  },
+  {
+    id: "demo-pest-control-1",
+    name: "Gopal (Demo)",
+    profession: "Pest Control",
+    skills: ["Cockroach treatment", "Termite control", "Bed bug treatment", "Mosquito control"],
+    experience: 6,
+    serviceAreas: ["Tumakuru City", "Vasantha Nagar", "Siddaganga Extension"],
+    description: "Fictional sample profile for preview only. Not a real worker — cannot be contacted or booked.",
+    languages: ["Kannada", "Telugu"],
+    workingHours: "Sample: All days, 8 AM – 6 PM",
+    pricing: "Sample: quote depends on home size",
+    phone: "", photo: "", publishedContact: false, status: "demo", verified: false, isDemo: true,
+  },
 ];
 
 export function getDemoWorker(id) {
