@@ -164,3 +164,21 @@ test("disables registration and explains missing production anti-spam setup", as
     vi.unstubAllEnvs();
   }
 });
+
+test("allows registration without Turnstile only when production showcase mode is enabled", async () => {
+  vi.stubEnv("PROD", true);
+  vi.stubEnv("VITE_SHOWCASE_MODE", "true");
+  vi.stubEnv("VITE_TURNSTILE_SITE_KEY", "");
+
+  try {
+    const { container } = renderApp("/register");
+    expect(await screen.findByRole("button", { name: /list my profile/i })).toBeEnabled();
+    expect(screen.getByText(/showcase mode: the anti-spam check is temporarily disabled/i)).toBeInTheDocument();
+    expect(container.querySelector(".turnstile-field")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: /list my profile/i }));
+    expect(screen.queryByText(/complete the anti-spam check before submitting/i)).not.toBeInTheDocument();
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});

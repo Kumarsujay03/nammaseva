@@ -185,6 +185,7 @@ export const en = {
   registrationError: "We could not submit your registration. Check your connection and try again.",
   registrationSetupRequired: "Registration is not available yet because the anti-spam check is not set up. The site owner must add VITE_TURNSTILE_SITE_KEY in Vercel and redeploy. Nothing has been saved.",
   turnstileRequired: "Complete the anti-spam check before submitting.",
+  showcaseTurnstileDisabled: "Showcase mode: the anti-spam check is temporarily disabled. Sign-in and rate limits remain active.",
   required: "This field is required.",
   requiredList: "Add at least one value.",
   invalidPhone: "Enter a valid Indian mobile number, for example 98765 43210 or +91 98765 43210.",

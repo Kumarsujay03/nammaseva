@@ -5,7 +5,7 @@ import TurnstileField from "../components/TurnstileField";
 import { Notice } from "../components/Ui";
 import { createWorker, getOwnWorker, isValidIndianMobile, normalizeMobile, parseExperience, parseVisitFee, photoProblem } from "../api/workers";
 import { useSession } from "../api/useSession";
-import { turnstileSiteKey } from "../config/turnstile";
+import { isShowcaseMode, turnstileSiteKey } from "../config/turnstile";
 import { categories, categoryLabel } from "../data/categories";
 import { useLanguage } from "../i18n/LanguageContext";
 import { describeError } from "../lib/errors";
@@ -34,7 +34,10 @@ function splitValues(value) {
 export default function WorkerRegistration() {
   const { language, t } = useLanguage();
   const session = useSession();
-  const registrationUnavailable = import.meta.env.PROD && !turnstileSiteKey;
+  const turnstileBypassed = isShowcaseMode();
+  const turnstileRequired = import.meta.env.PROD && !turnstileBypassed;
+  const registrationUnavailable = turnstileRequired && !turnstileSiteKey;
+  const showcaseTurnstileBypass = import.meta.env.PROD && turnstileBypassed;
   const [form, setForm] = useState(initialForm);
   const [photo, setPhoto] = useState(null);
   const [photoInputKey, setPhotoInputKey] = useState(0);
@@ -109,7 +112,7 @@ export default function WorkerRegistration() {
     const problem = photoProblem(photo);
     if (problem) next.photo = t(problem);
     if (!form.publishedContact) next.publishedContact = t("consentRequired");
-    if (import.meta.env.PROD && !turnstileToken) next.turnstile = t("turnstileRequired");
+    if (turnstileRequired && !turnstileToken) next.turnstile = t("turnstileRequired");
     const first = FIELD_ORDER.find((field) => next[field]);
     pendingFocus.current = first || "";
     setErrors(next);
@@ -137,7 +140,7 @@ export default function WorkerRegistration() {
         workingHours: form.workingHours.trim(),
         consultationFee: parseVisitFee(form.consultationFee),
         publishedContact: true,
-      }, photo, turnstileToken);
+      }, photo, turnstileRequired ? turnstileToken : "");
       setForm(initialForm);
       setPhoto(null);
       setPhotoInputKey((key) => key + 1);
@@ -220,6 +223,7 @@ export default function WorkerRegistration() {
           <Link className="button button-primary" to="/my-profile?redirect=/register">{t("registerSignInButton")}</Link>
         </Notice>
       )}
+      {showcaseTurnstileBypass && <Notice kind="warning">{t("showcaseTurnstileDisabled")}</Notice>}
       <form className="card form-card" onSubmit={submit} noValidate>
         <div className="form-grid">
           <div className="field">
@@ -295,7 +299,7 @@ export default function WorkerRegistration() {
           </label>
           {fieldError("publishedContact")}
         </div>
-        {import.meta.env.PROD && (
+        {turnstileRequired && (
           <div className="registration-antispam">
             <TurnstileField resetKey={turnstileResetKey} onVerify={setTurnstileToken} label={t("registrationSetupRequired")} />
             <div tabIndex={-1} ref={(node) => { fieldRefs.current.turnstile = node; }}>{fieldError("turnstile")}</div>

@@ -113,13 +113,12 @@ module.exports = async function registerWorker(request, response) {
     return respond(response, 405, { error: "Method not allowed." });
   }
 
+  const showcaseMode = process.env.SHOWCASE_MODE === "true";
   const requiredEnvironment = [
     "SUPABASE_URL",
     "SUPABASE_SERVICE_ROLE_KEY",
-    "TURNSTILE_SECRET_KEY",
-    "PUBLIC_SITE_HOSTNAME",
-    "RATE_LIMIT_SECRET",
   ];
+  if (!showcaseMode) requiredEnvironment.push("TURNSTILE_SECRET_KEY", "PUBLIC_SITE_HOSTNAME");
   if (requiredEnvironment.some((key) => !process.env[key])) {
     return respond(response, 503, { error: "Worker registration is not configured yet." });
   }
@@ -145,13 +144,14 @@ module.exports = async function registerWorker(request, response) {
     const remoteIp = String(forwardedFor || "").split(",")[0].trim();
     if (!remoteIp) return respond(response, 503, { error: "Registration could not identify the request source." });
 
-    await verifyTurnstile(request.body?.turnstileToken, remoteIp);
+    if (!showcaseMode) await verifyTurnstile(request.body?.turnstileToken, remoteIp);
 
     const supabase = authClient;
     const { data: existingWorker, error: existingError } = await supabase.from("workers").select("id").eq("user_id", user.id).maybeSingle();
     if (existingError) throw existingError;
     if (existingWorker) return respond(response, 409, { error: "A worker profile already exists for this account. Manage it from My profile." });
-    const ipHash = crypto.createHmac("sha256", process.env.RATE_LIMIT_SECRET).update(remoteIp).digest("hex");
+    const rateLimitSecret = process.env.RATE_LIMIT_SECRET || process.env.SUPABASE_SERVICE_ROLE_KEY;
+    const ipHash = crypto.createHmac("sha256", rateLimitSecret).update(remoteIp).digest("hex");
     const { data: allowed, error: limitError } = await supabase.rpc("consume_registration_slot", { p_ip_hash: ipHash });
     if (limitError) {
       console.error("Registration rate-limit check failed:", limitError.message);

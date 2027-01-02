@@ -26,6 +26,8 @@ New worker listings are published immediately after submission. Only users expli
 
 Create a Turnstile widget for the hostname you will use (the Vercel `*.vercel.app` hostname works before you buy a custom domain). Keep the site key public and the secret key private. Registration checks the token, expected hostname, and action on the server, and the database rate-limits each IP to five submissions per day.
 
+For a short, supervised showcase only, set `VITE_SHOWCASE_MODE=true` for the frontend build and `SHOWCASE_MODE=true` for the Vercel Function. This bypasses Turnstile only; sign-in and the five-per-day IP rate limit still apply. Remove both variables or set them to `false` immediately after the showcase. Do not leave showcase mode enabled for a public launch.
+
 ### 3. Deploy to Vercel
 
 Push this project to a Git provider, import it into Vercel, leave **Root Directory** empty, and add these environment variables in **Project Settings → Environment Variables**. Configure the `VITE_*` values for Production and Preview builds; configure the server-only values for the environments where registration should be enabled.
@@ -39,7 +41,9 @@ Push this project to a Git provider, import it into Vercel, leave **Root Directo
 | `SUPABASE_SERVICE_ROLE_KEY` | Vercel Function only | Supabase service-role/secret key |
 | `TURNSTILE_SECRET_KEY` | Vercel Function only | Turnstile secret key |
 | `PUBLIC_SITE_HOSTNAME` | Vercel Function only | Exact deployed hostname, without `https://` |
-| `RATE_LIMIT_SECRET` | Vercel Function only | A long random secret used to hash requester IP addresses |
+| `RATE_LIMIT_SECRET` | Vercel Function only | Optional dedicated secret for hashing requester IP addresses; defaults to the server-only Supabase service-role key |
+| `VITE_SHOWCASE_MODE` | Browser build | Temporary Turnstile bypass for a supervised showcase; normally unset or `false` |
+| `SHOWCASE_MODE` | Vercel Function only | Must also be `true` to bypass Turnstile server-side; normally unset or `false` |
 
 Never add a `VITE_` prefix to a server secret. Vite embeds every `VITE_*` variable into public browser assets. After adding or changing variables, redeploy so the frontend build receives them.
 
