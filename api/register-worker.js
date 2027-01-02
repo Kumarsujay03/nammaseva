@@ -114,12 +114,13 @@ module.exports = async function registerWorker(request, response) {
   }
 
   const showcaseMode = process.env.SHOWCASE_MODE === "true";
-  const requiredEnvironment = [
-    "SUPABASE_URL",
-    "SUPABASE_SERVICE_ROLE_KEY",
-  ];
-  if (!showcaseMode) requiredEnvironment.push("TURNSTILE_SECRET_KEY", "PUBLIC_SITE_HOSTNAME");
-  if (requiredEnvironment.some((key) => !process.env[key])) {
+  const supabaseUrl = process.env.NAMMA_SUPABASE_URL || process.env.SUPABASE_URL;
+  const serviceRoleKey = process.env.NAMMA_SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (
+    !supabaseUrl ||
+    !serviceRoleKey ||
+    (!showcaseMode && (!process.env.TURNSTILE_SECRET_KEY || !process.env.PUBLIC_SITE_HOSTNAME))
+  ) {
     return respond(response, 503, { error: "Worker registration is not configured yet." });
   }
 
@@ -132,7 +133,7 @@ module.exports = async function registerWorker(request, response) {
   try {
     const accessToken = String(request.headers.authorization || "").replace(/^Bearer\s+/i, "");
     if (!accessToken) return respond(response, 401, { error: "Sign in to your worker account before registering." });
-    const authClient = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY, {
+    const authClient = createClient(supabaseUrl, serviceRoleKey, {
       auth: { autoRefreshToken: false, persistSession: false },
     });
     const { data: { user }, error: authError } = await authClient.auth.getUser(accessToken);
@@ -150,7 +151,7 @@ module.exports = async function registerWorker(request, response) {
     const { data: existingWorker, error: existingError } = await supabase.from("workers").select("id").eq("user_id", user.id).maybeSingle();
     if (existingError) throw existingError;
     if (existingWorker) return respond(response, 409, { error: "A worker profile already exists for this account. Manage it from My profile." });
-    const rateLimitSecret = process.env.RATE_LIMIT_SECRET || process.env.SUPABASE_SERVICE_ROLE_KEY;
+    const rateLimitSecret = process.env.RATE_LIMIT_SECRET || serviceRoleKey;
     const ipHash = crypto.createHmac("sha256", rateLimitSecret).update(remoteIp).digest("hex");
     const { data: allowed, error: limitError } = await supabase.rpc("consume_registration_slot", { p_ip_hash: ipHash });
     if (limitError) {

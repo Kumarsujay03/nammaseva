@@ -39,6 +39,8 @@ Push this project to a Git provider, import it into Vercel, leave **Root Directo
 | `VITE_TURNSTILE_SITE_KEY` | Browser build | Turnstile site key |
 | `SUPABASE_URL` | Vercel Function only | Same Supabase project URL |
 | `SUPABASE_SERVICE_ROLE_KEY` | Vercel Function only | Supabase service-role/secret key |
+| `NAMMA_SUPABASE_URL` | Vercel Function only | Optional override if the Vercel integration is linked to another project |
+| `NAMMA_SUPABASE_SERVICE_ROLE_KEY` | Vercel Function only | Optional override; use the service-role/secret key from the same project as the frontend |
 | `TURNSTILE_SECRET_KEY` | Vercel Function only | Turnstile secret key |
 | `PUBLIC_SITE_HOSTNAME` | Vercel Function only | Exact deployed hostname, without `https://` |
 | `RATE_LIMIT_SECRET` | Vercel Function only | Optional dedicated secret for hashing requester IP addresses; defaults to the server-only Supabase service-role key |
